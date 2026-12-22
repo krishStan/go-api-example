@@ -1,5 +1,7 @@
 package main
 
+// Checking the commit to git.
+
 import (
 	"database/sql"
 	"fmt"

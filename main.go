@@ -70,6 +70,41 @@ func getTasks(c *gin.Context) {
 	c.JSON(http.StatusOK, tasks)
 }
 
+// POST fn to create a task.
+func createTask(c *gin.Context) {
+	// reading the json input
+	var input Task
+	err := c.ShouldBindJSON(&input)
+	if err != nil {
+		log.Printf("Bad JSON error: %s\n", err.Error())
+		c.Writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	if input.Description == "" {
+		log.Println("description is empty")
+		c.Writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	result, err := db.Exec("INSERT INTO Tasks (description) VALUE (?)", input.Description)
+	if err != nil {
+		log.Printf("Error inserting the task: %s\n", err.Error())
+		c.Writer.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	id, err := result.LastInsertId()
+	if err != nil {
+		log.Printf("Reading ID Failed: %s\n", err.Error())
+		c.Writer.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{"id": id})
+
+}
+
 func main() {
 	router := gin.Default()
 
@@ -94,6 +129,7 @@ func main() {
 
 	router.GET("/health", getHealth)
 	router.GET("/tasks", getTasks)
+	router.POST("/tasks", createTask)
 
 	err = router.Run(":8090")
 

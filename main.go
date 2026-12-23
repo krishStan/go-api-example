@@ -4,10 +4,14 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	_ "github.com/go-sql-driver/mysql"
@@ -29,41 +33,53 @@ type Task struct {
 // 	Detail  string `json:"detail"`
 // }
 
+func sendError(c *gin.Context, status int, message string) {
+	c.JSON(status, gin.H{"error": message})
+}
+
 func getHealth(c *gin.Context) {
 	err := db.Ping()
 
 	if err != nil {
 		log.Printf("Error pinging MySQL database: %s\n", err.Error())
-		c.Writer.WriteHeader(http.StatusInternalServerError)
+		sendError(c, http.StatusInternalServerError, "database not reachable")
 		return
 	}
 
 	log.Println("Successful ping")
-	c.Writer.WriteHeader(http.StatusOK)
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Database connected successfully",
+	})
 }
 
 func getTasks(c *gin.Context) {
-	log.Println("Attempting query to Task table")
 
 	// Query Task Table
 	rows, err := db.Query("SELECT id, description, created_timestamp FROM Tasks")
 	if err != nil {
 		log.Printf("Error querying Task table: %s\n", err.Error())
-		c.Writer.WriteHeader(http.StatusInternalServerError)
+		sendError(c, http.StatusInternalServerError, "could not fetch tasks")
 		return
 	}
 	defer rows.Close()
 
-	var tasks []Task
+	tasks := []Task{}
 	for rows.Next() {
 		var task Task
 		err := rows.Scan(&task.ID, &task.Description, &task.CreatedTimestamp)
 		if err != nil {
 			log.Printf("Error converting rows: %s\n", err.Error())
-			c.Writer.WriteHeader(http.StatusInternalServerError)
+			sendError(c, http.StatusInternalServerError, "could not fetch tasks")
 			return
 		}
 		tasks = append(tasks, task)
+	}
+
+	// did the loop stop because of an error?
+	if err := rows.Err(); err != nil {
+		log.Printf("Error reading rows: %s\n", err)
+		sendError(c, http.StatusInternalServerError, "could not fetch tasks")
+		return
 	}
 
 	// Return response
@@ -77,31 +93,66 @@ func createTask(c *gin.Context) {
 	err := c.ShouldBindJSON(&input)
 	if err != nil {
 		log.Printf("Bad JSON error: %s\n", err.Error())
-		c.Writer.WriteHeader(http.StatusBadRequest)
+		sendError(c, http.StatusBadRequest, "invalid JSON")
 		return
 	}
 
+	input.Description = strings.TrimSpace(input.Description)
 	if input.Description == "" {
 		log.Println("description is empty")
-		c.Writer.WriteHeader(http.StatusBadRequest)
+		sendError(c, http.StatusBadRequest, "description is required")
+		return
+	}
+
+	if utf8.RuneCountInString(input.Description) > 255 {
+		sendError(c, http.StatusBadRequest, "description must be 255 characters or less")
 		return
 	}
 
 	result, err := db.Exec("INSERT INTO Tasks (description) VALUE (?)", input.Description)
 	if err != nil {
 		log.Printf("Error inserting the task: %s\n", err.Error())
-		c.Writer.WriteHeader(http.StatusInternalServerError)
+		sendError(c, http.StatusInternalServerError, "could not create task")
 		return
 	}
 
 	id, err := result.LastInsertId()
 	if err != nil {
 		log.Printf("Reading ID Failed: %s\n", err.Error())
-		c.Writer.WriteHeader(http.StatusInternalServerError)
+		sendError(c, http.StatusInternalServerError, "could not create task")
 		return
 	}
 
 	c.JSON(http.StatusCreated, gin.H{"id": id})
+
+}
+
+func getTaskById(c *gin.Context) {
+	idText := c.Param("id")
+
+	id, err := strconv.Atoi(idText)
+
+	if err != nil {
+		log.Printf("Id conversion to string failed: %s", err.Error())
+		sendError(c, http.StatusBadRequest, "id must be a number")
+		return
+
+	}
+
+	var task Task
+	err = db.QueryRow("SELECT id, description, created_timestamp FROM Tasks WHERE id = ?", id).
+		Scan(&task.ID, &task.Description, &task.CreatedTimestamp)
+	if errors.Is(err, sql.ErrNoRows) {
+		sendError(c, http.StatusNotFound, "task not found")
+		return
+	}
+	if err != nil {
+		log.Printf("Error fetching the row from db: %s\n", err)
+		sendError(c, http.StatusInternalServerError, "could not fetch task")
+		return
+	}
+
+	c.JSON(http.StatusOK, task)
 
 }
 
@@ -130,6 +181,7 @@ func main() {
 	router.GET("/health", getHealth)
 	router.GET("/tasks", getTasks)
 	router.POST("/tasks", createTask)
+	router.GET("/tasks/:id", getTaskById)
 
 	err = router.Run(":8090")
 

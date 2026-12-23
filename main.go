@@ -109,7 +109,7 @@ func createTask(c *gin.Context) {
 		return
 	}
 
-	result, err := db.Exec("INSERT INTO Tasks (description) VALUE (?)", input.Description)
+	result, err := db.Exec("INSERT INTO Tasks (description) VALUES (?)", input.Description)
 	if err != nil {
 		log.Printf("Error inserting the task: %s\n", err.Error())
 		sendError(c, http.StatusInternalServerError, "could not create task")
@@ -156,6 +156,34 @@ func getTaskById(c *gin.Context) {
 
 }
 
+func deleteTask(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		sendError(c, http.StatusBadRequest, "invalid id")
+		return
+	}
+
+	result, err := db.Exec("DELETE FROM Tasks WHERE id = ?", id)
+	if err != nil {
+		log.Printf("Error deleting the task: %s\n", err)
+		sendError(c, http.StatusInternalServerError, "could not delete task")
+		return
+	}
+
+	count, err := result.RowsAffected()
+	if err != nil {
+		log.Printf("Error reading rows affected: %s\n", err)
+		sendError(c, http.StatusInternalServerError, "could not delete task")
+		return
+	}
+	if count == 0 {
+		sendError(c, http.StatusNotFound, "task not found")
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Task deleted successfully"})
+}
+
 func main() {
 	router := gin.Default()
 
@@ -182,6 +210,7 @@ func main() {
 	router.GET("/tasks", getTasks)
 	router.POST("/tasks", createTask)
 	router.GET("/tasks/:id", getTaskById)
+	router.DELETE("/tasks/:id", deleteTask)
 
 	err = router.Run(":8090")
 
